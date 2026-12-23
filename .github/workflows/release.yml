@@ -138,7 +138,7 @@ jobs:
 
       - name: Upload release assets artifact
         if: steps.meta.outputs.should_release == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ steps.meta.outputs.tag }}
           path: dist/*
