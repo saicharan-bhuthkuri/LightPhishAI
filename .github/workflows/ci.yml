@@ -31,6 +31,7 @@ jobs:
 
     env:
       PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
 
     steps:
       - name: Checkout repository
@@ -58,7 +59,7 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Run numerical stability audit
-        run: python scripts/check_numerics.py
+        run: python -u -X faulthandler scripts/check_numerics.py
 
       - name: Verify EDA Markdown report generation
         shell: bash

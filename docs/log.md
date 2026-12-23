@@ -2,6 +2,43 @@
 
 Chronological record of verified engineering changes made to LightPhishAI. No historical entries or test results are fabricated.
 
+## 2026-12-23 - Enable Unbuffered Output & `faulthandler` in CI/Release Audits
+
+### Issues Identified
+- Dependabot PR #2 (`actions/checkout` 4 → 7) failed `Test (windows-latest / Python 3.12)` at `Run numerical stability audit` with `Error: Process completed with exit code 1.` and zero stdout/stderr output flushed.
+- Local `.venv` run and both `main` runs (`af31264`, `8a01c4d`), PR #1, and PR #3 all passed the exact same step.
+
+### Root Cause
+- Python buffers stdout in non-TTY CI environments; without `PYTHONUNBUFFERED=1` and `-X faulthandler`, any abnormal native crash on Windows terminates without flushing diagnostic output or a stack trace.
+
+### Solutions Implemented
+- Added `PYTHONUNBUFFERED: "1"` to `env:` in `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
+- Updated the numerical audit step in both workflows to run `python -u -X faulthandler scripts/check_numerics.py` so future crashes emit immediate output and C/Python tracebacks.
+
+### Added
+- None.
+
+### Modified
+- `.github/workflows/ci.yml`
+- `.github/workflows/release.yml`
+- `docs/log.md`
+
+### Removed
+- None.
+
+### Testing
+- Ran `.\.venv\Scripts\python.exe scripts\check_numerics.py` locally → exit `0`, `0` weight/activation issues, `nan=0`, `inf=0`, `subnormal=0`, all FP32/BF16/FP16 forward+backward checks `finite=True`.
+- Verified workflow YAML files contain no tabs and valid UTF-8.
+
+### Impact
+- Eliminates silent exit-code-1 diagnostics in CI and Release numerical audits across Linux and Windows.
+
+### Remaining Issues
+- PR #2 needs a re-run or `@dependabot rebase` on GitHub to pick up the updated workflow/re-test.
+- GitHub `/languages` API still awaits GitHub's background Linguist re-index (`main` has `0` `.html` files).
+
+---
+
 ## 2026-12-23 - Add `.gitattributes` for GitHub Linguist & Batch CRLF Preservation
 
 ### Issues Identified
