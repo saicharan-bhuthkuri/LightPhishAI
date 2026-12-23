@@ -1,0 +1,12 @@
+
+Run the demo:
+1) Open a terminal in this folder.
+2) `python main_demo.py`
+3) Model checkpoint saved as `lightphishai_demo.pt`.
+
+Train with your own CSV:
+1) Make sure CSV has columns: url,image_path,domain_age,ssl_valid,whois_count,label
+2) `python -m lightphishai.train --csv /path/to/your.csv --epochs 10 --batch_size 32 --lr 1e-3 --save model.pt`
+
+Export to ONNX:
+`python -c "from lightphishai.export_onnx import export_to_onnx; export_to_onnx('model.pt', 'lightphishai.onnx')"`
