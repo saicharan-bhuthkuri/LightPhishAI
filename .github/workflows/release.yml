@@ -1,0 +1,138 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Mark the release as a pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify, Build & Publish Release
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements.txt
+
+      - name: Determine release version and tag state
+        id: meta
+        shell: bash
+        run: |
+          VERSION=$(python scripts/release_notes.py version)
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          PRERELEASE="false"
+          if [[ "${{ inputs.prerelease }}" == "true" ]] || [[ "$VERSION" =~ (a|b|rc|alpha|beta|dev|-) ]]; then
+            PRERELEASE="true"
+          fi
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            python scripts/release_notes.py check-tag --tag "$GITHUB_REF_NAME"
+            echo "is_tag=true" >> "$GITHUB_OUTPUT"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_tag=false" >> "$GITHUB_OUTPUT"
+            if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+              echo "[SKIP] Tag ${TAG} already exists on origin. Bump pyproject.toml version to trigger a new auto-release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "[INFO] Tag ${TAG} does not exist yet. Auto-release will run."
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Install CPU PyTorch, project, and build tooling
+        if: steps.meta.outputs.should_release == 'true'
+        run: |
+          python -m pip install --upgrade pip build wheel
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.0"
+          python -m pip install -e . "matplotlib>=3.7" "seaborn>=0.13" "openpyxl>=3.1"
+
+      - name: Verify bytecode, tests, and numerical stability
+        if: steps.meta.outputs.should_release == 'true'
+        run: |
+          python -m compileall -q src scripts tests
+          python -m unittest discover -s tests -v
+          python scripts/check_numerics.py
+
+      - name: Build wheel, sdist, and SHA-256 checksums
+        if: steps.meta.outputs.should_release == 'true'
+        shell: bash
+        run: |
+          rm -rf dist/
+          python -m build
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Extract changelog release notes
+        if: steps.meta.outputs.should_release == 'true'
+        id: notes
+        shell: bash
+        run: |
+          if python scripts/release_notes.py notes --version "${{ steps.meta.outputs.version }}" --out release_notes.md; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload release assets artifact
+        if: steps.meta.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ steps.meta.outputs.tag }}
+          path: dist/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          ARGS=("$TAG" dist/* --title "LightPhishAI ${TAG}")
+          if [[ "${{ steps.meta.outputs.is_tag }}" == "true" ]]; then
+            ARGS+=(--verify-tag)
+          else
+            ARGS+=(--target "${GITHUB_SHA}")
+          fi
+          if [[ "${{ steps.meta.outputs.prerelease }}" == "true" ]]; then
+            ARGS+=(--prerelease)
+          fi
+          if [[ "${{ steps.notes.outputs.has_notes }}" == "true" ]]; then
+            ARGS+=(--notes-file release_notes.md)
+          else
+            ARGS+=(--generate-notes)
+          fi
+          gh release create "${ARGS[@]}"

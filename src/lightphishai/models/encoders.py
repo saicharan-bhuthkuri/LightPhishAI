@@ -13,11 +13,11 @@ class DSConvBlock(nn.Module):
         self.block = nn.Sequential(
             # Depthwise spatial conv
             nn.Conv2d(in_ch, in_ch, 3, stride=stride, padding=1, groups=in_ch, bias=False),
-            nn.GroupNorm(8, in_ch),
+            nn.GroupNorm(8, in_ch, eps=1e-4),
             nn.ReLU6(inplace=True),
             # Pointwise channel mixing
             nn.Conv2d(in_ch, out_ch, 1, bias=False),
-            nn.GroupNorm(8, out_ch),
+            nn.GroupNorm(8, out_ch, eps=1e-4),
             nn.ReLU6(inplace=True),
         )
 
@@ -94,7 +94,8 @@ class TextEncoderTiny(nn.Module):
         mean_pool = (out * mask_f).sum(dim=1) / lengths  # [B, 2H]
 
         has_tokens = (mask_f.sum(dim=1) > 0).to(out.dtype)  # [B, 1]
-        masked_out = out.masked_fill(~mask, -1e9)
+        neg_fill = -1e4 if out.dtype == torch.float16 else -1e9
+        masked_out = out.masked_fill(~mask, neg_fill)
         max_pool = masked_out.max(dim=1).values * has_tokens  # [B, 2H]
 
         pooled = torch.cat([mean_pool, max_pool], dim=1)  # [B, 4H]
@@ -111,7 +112,7 @@ class ImageEncoderLite(nn.Module):
         super().__init__()
         self.net = nn.Sequential(
             nn.Conv2d(3, 24, 3, stride=2, padding=1, bias=False),
-            nn.GroupNorm(8, 24),
+            nn.GroupNorm(8, 24, eps=1e-4),
             nn.ReLU6(inplace=True),
             DSConvBlock(24, 32, stride=2),
             DSConvBlock(32, 64, stride=2),
@@ -152,7 +153,10 @@ class MetadataEncoderMLP(nn.Module):
         self.out_dim = out_dim
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:  # x: [B, in_dim]
-        h = self.in_proj(x)
+        # Bound extreme unclipped values so LayerNorm variance cannot overflow FP32/FP16.
+        bound = 100.0 if x.dtype == torch.float16 else 1e6
+        x_safe = torch.clamp(x, min=-bound, max=bound)
+        h = self.in_proj(x_safe)
         h = h + self.ff(h)
         return self.out_proj(h)
 
@@ -207,7 +211,8 @@ class AttentionFusion(nn.Module):
 
         concat = torch.cat([t_, i_, m_], dim=1)  # [B, 3D]
         alpha = self.scorer(concat) / self.temperature  # [B, 3]
-        w = torch.softmax(alpha, dim=1)  # [B, 3]
+        # Compute softmax in FP32 to prevent FP16/BF16 overflow and underflow.
+        w = torch.softmax(alpha.float(), dim=1).to(alpha.dtype)  # [B, 3]
         fused = w[:, 0:1] * t_ + w[:, 1:2] * i_ + w[:, 2:3] * m_  # [B, D]
         return fused, w
 

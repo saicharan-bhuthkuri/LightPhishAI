@@ -38,7 +38,7 @@ from lightphishai import (
 | `benchmark_model` | `lightphishai.inference.benchmark` | `benchmark_model(ckpt_path, runs=50, warmup=10, device="cpu") -> BenchmarkStats`. |
 | `export_to_onnx` | `lightphishai.export.export_onnx` | `export_to_onnx(ckpt_path, onnx_path=None, seq_len=96, meta_in_dim=3, verify=True) -> str`. Writes `.onnx` and `.meta.json`. |
 | `verify_onnx` | `lightphishai.export.verify` | `verify_onnx(onnx_path, meta_path=None) -> None`. Checks graph validity, finiteness, and `fusion_weights.sum() ≈ 1.0`. |
-| `generate_eda_report` | `lightphishai.analysis.eda_report` | `generate_eda_report(data_path, out_dir=None, show=False) -> None`. |
+| `generate_eda_report` | `lightphishai.analysis.eda_report` | `generate_eda_report(data_path, out_dir=None, show=False, html_report=False) -> None`. |
 | `run_explainability` | `lightphishai.analysis.explain_shap_lime` | `run_explainability(model_path, data_csv, out_dir, sample_idx=0) -> None`. |
 
 ## Quick Inference Example

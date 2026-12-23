@@ -2,6 +2,234 @@
 
 Chronological record of verified engineering changes made to LightPhishAI. No historical entries or test results are fabricated.
 
+## 2026-12-23 - Add GitHub Actions CI, Auto-Releases & Dependabot
+
+### Issues Identified
+- Repository had no `.github/workflows/` CI checks, no automated build/release workflow, and stale `0.2.0` / `365,764` param references in `docs/DEPLOYMENT.md`.
+
+### Root Cause
+- Continuous integration, automated GitHub Releases, and dependency update automation had not yet been configured.
+
+### Solutions Implemented
+- Added `.github/workflows/ci.yml` (`permissions: contents: read`):
+  - Matrix test job on `ubuntu-latest` (Python `3.10`, `3.12`) and `windows-latest` (Python `3.12`) using CPU-only PyTorch: bytecode compilation, smoke tests, `scripts/check_numerics.py`, and EDA Markdown report smoke verification.
+  - Wheel + sdist build job (`python -m build`), release helper verification, and `lightphishai-dist` artifact upload (14-day retention).
+  - Windows batch check job verifying `--help --no-pause` exit codes and enforcing pure ASCII + CRLF line endings on every `.bat` file.
+- Added `.github/workflows/release.yml` (`permissions: contents: write`):
+  - Runs automatically on pushes to `main` (creates tag `v<version>` and publishes a GitHub Release whenever `pyproject.toml`'s version has no tag yet on `origin`), on `v*.*.*` tag pushes (enforcing tag == `v<pyproject.version>`), or manually via `workflow_dispatch` (with optional `prerelease` toggle).
+  - Runs bytecode, unit test, and numerical audits before building `.whl`, `.tar.gz`, and `SHA256SUMS.txt`, extracting release notes from `docs/CHANGELOG.md` (with `--generate-notes` fallback), and publishing via the preinstalled GitHub CLI (`gh release create`) with zero extra secrets.
+- Added `.github/dependabot.yml` for weekly `pip` and `github-actions` update PRs.
+- Added stdlib helper `scripts/release_notes.py` (`version`, `check-tag`, `notes`) using `tomllib` (via `importlib`) with regex fallback for Python 3.9–3.10.
+- Updated `docs/DEPLOYMENT.md` to `v0.3.0` (`246,308` params, `0.940 MB` weights) with CI/release instructions, and added CI/Release badges + `.github/` tree entry to `README.md`.
+
+### Added
+- `.github/workflows/ci.yml`
+- `.github/workflows/release.yml`
+- `.github/dependabot.yml`
+- `scripts/release_notes.py`
+
+### Modified
+- `README.md`, `docs/DEPLOYMENT.md`, `docs/log.md`
+
+### Removed
+- None.
+
+### Testing
+- `scripts/release_notes.py version` → `0.3.0` (exit `0`).
+- `scripts/release_notes.py check-tag --tag v0.3.0` → exit `0`; `--tag v9.9.9` → exit `1` as expected.
+- `scripts/release_notes.py notes --version 0.3.0 --out ...` → exit `0`, extracted `### Added`, `### Changed`, and `### Fixed` sections cleanly.
+- `python -m compileall -q src scripts tests` → exit `0`.
+- Verified all 9 `.bat` files locally: `lfOnly=0`, `nonAscii=0`, and `--help --no-pause` exited `0` for `install.bat`, `run.bat`, `build.bat`, and `check.bat`.
+- Verified `.github/` YAML files contain UTF-8 text with zero tab characters (`hasTab=False`).
+- `pyrefly check --python-interpreter-path ".venv\Scripts\python.exe" --min-severity info` → **`INFO 0 errors`** (0 warnings, verified after switching `tomllib` import to `importlib.import_module()`).
+
+### Impact
+- Every push/PR to `main` is now validated across Linux and Windows, and bumping `pyproject.toml`'s version + updating `docs/CHANGELOG.md` automatically verifies, builds, checksums, tags, and publishes a GitHub Release.
+
+### Remaining Issues
+- Local environment has no `PyYAML` or `actionlint` installed, and the workflows have not yet executed on GitHub until pushed to `origin/main`.
+- Pre-existing uncommitted working-tree changes remain untouched so the user can review and commit/push when ready.
+
+---
+
+## 2026-12-23 - Convert EDA Report Output from Single-File HTML to Markdown + Separate PNGs
+
+### Issues Identified
+- Single-file `artifacts/reports/EDA_Report.html` (`188,255` B) embedded base64 PNG strings inline, making it awkward to read in code editors and impossible to preview cleanly in VS Code/GitHub Markdown views.
+
+### Root Cause
+- `_build_builtin_html()` wrote a monolithic HTML document with inline base64 data URIs instead of a human-readable report format with standalone chart images.
+
+### Solutions Implemented
+- Refactored `src/lightphishai/analysis/eda_report.py` so the default output is plain-English GitHub-Flavored Markdown (`EDA_Report.md`) referencing standalone PNG charts (`charts/category_balance.png`, `missing_values_heatmap.png`, `charts/feature_correlation.png`, `charts/url_length_distribution.png`), alongside `EDA_Report.xlsx`.
+- Kept HTML output opt-in via `--html` (`html_report: bool = False`, preserving backward compatibility for existing callers) — using `ydata-profiling` when installed on Python 3.9–3.13 or a lightweight HTML page referencing the external PNG files with `html.escape()` applied.
+- Removed the monolithic `artifacts/reports/EDA_Report.html` and synchronized `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/DEPENDENCIES.md`, and `docs/TROUBLESHOOTING.md`.
+
+### Added
+- `artifacts/reports/EDA_Report.md` (`5,888` B)
+- `artifacts/reports/charts/category_balance.png` (`38,521` B)
+- `artifacts/reports/charts/feature_correlation.png` (`44,746` B)
+- `artifacts/reports/charts/url_length_distribution.png` (`38,451` B)
+- Opt-in `--html` CLI flag and `html_report=False` parameter in `generate_eda_report()`.
+
+### Modified
+- `src/lightphishai/analysis/eda_report.py`
+- `artifacts/reports/EDA_Report.xlsx`, `artifacts/reports/missing_values_heatmap.png`
+- `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/DEPENDENCIES.md`, `docs/TROUBLESHOOTING.md`, `docs/log.md`
+
+### Removed
+- `artifacts/reports/EDA_Report.html` (`188,255` B monolithic base64 HTML, replaced by `EDA_Report.md` + standalone PNG charts).
+
+### Testing
+- `pyrefly check --python-interpreter-path ".venv\Scripts\python.exe" --min-severity info` → **`INFO 0 errors`** (0 warnings, verified after adding `html.escape()`).
+- `cmd.exe /c ".\run.bat eda --csv data\toy_data.csv --no-pause"` → exit `0`, zero warnings; generated `EDA_Report.md` (`5,888` B), `EDA_Report.xlsx` (`5,507` B), `missing_values_heatmap.png` (`30,259` B), and 3 charts under `artifacts/reports/charts/`.
+- Optional `--html` flag verified in temp dir (`EXIT=0`, lightweight `1,705` B external-image HTML written cleanly without base64 bloat).
+
+### Impact
+- EDA reports are now 97% smaller as text (`188 KB` → `5.9 KB`), readable directly in any text editor or GitHub, previewable with `Ctrl+Shift+V` in VS Code/Antigravity, and keep PNG charts reusable as standalone images.
+
+### Remaining Issues
+- `ydata-profiling` interactive `--html` profiling remains available only on Python 3.9–3.13 until upstream releases Python 3.14 support.
+
+---
+
+## 2026-12-23 - Plain-English Rewrite of Built-in `EDA_Report.html`
+
+### Issues Identified
+- The initial built-in `EDA_Report.html` used terse technical labels (`dtype`, `unique`, `count`, `std`, `label=0/1`, raw MD5 line) without plain-English explanations or reading guides for tables and charts.
+
+### Root Cause
+- `_build_builtin_html()` only rendered raw pandas DataFrames and untitled matplotlib figures without narrative context or dynamic findings.
+
+### Solutions Implemented
+- Updated `src/lightphishai/analysis/eda_report.py` with dynamic plain-English helpers (`_friendly_dtype()`, `_friendly_label()`, `_format_cell()`, `_audit_images()`, `_build_takeaways()`) so every CSV gets:
+  - KPI overview cards (Total examples, Information fields, Blank cells, Repeated rows).
+  - **"What Stands Out at a Glance"** dynamic bullet summary covering category balance, missing cells, duplicate rows, MD5 image uniqueness/missing files, and non-overlapping numeric clue warnings.
+  - **Section 1 ("What Each Column Contains")** with everyday field descriptions and friendly data-type labels.
+  - **Section 2 ("Typical Values and Spread")** with renamed stat labels, comma-formatted numbers, and `&mdash;` for non-applicable cells.
+  - **Section 3 ("Screenshot Check")** explaining MD5 fingerprints and listing repeated image groups with row counts, example files, and category breakdown.
+  - **Section 4 ("Visual Charts")** with titled cards, count/% bar labels, `Legitimate (0)` / `Phishing (1)` legends, and plain-English "how to read this chart" captions.
+- Fixed 1 Pyrefly `no-matching-overload` error (`pd.isna(object)` → explicit `None` / `pd.NA` / `pd.NaT` / `math.isnan()` checks) and 6 unnecessary `int()`/`str()` casts.
+
+### Added
+- Plain-English EDA report template helpers in `src/lightphishai/analysis/eda_report.py`.
+
+### Modified
+- `src/lightphishai/analysis/eda_report.py`
+- `artifacts/reports/EDA_Report.html`, `artifacts/reports/EDA_Report.xlsx`, `artifacts/reports/missing_values_heatmap.png`
+- `docs/log.md`
+
+### Removed
+- None.
+
+### Testing
+- `pyrefly check --python-interpreter-path ".venv\Scripts\python.exe" --min-severity info` → **`INFO 0 errors`** (0 warnings).
+- `cmd.exe /c ".\run.bat eda --csv data\toy_data.csv --no-pause"` → exit `0`, zero warnings; regenerated `artifacts\reports\EDA_Report.html` (`188,255` B), `EDA_Report.xlsx` (`5,507` B), and `missing_values_heatmap.png` (`25,994` B).
+
+### Impact
+- Both technical and non-technical readers can now understand dataset health, duplicate placeholder images, and numeric shortcut clues directly inside `EDA_Report.html`.
+
+### Remaining Issues
+- `ydata-profiling` interactive profiling remains available only on Python 3.9–3.13 until upstream releases Python 3.14 support.
+
+---
+
+## 2026-12-23 - Fix `install.bat --eda` on Python 3.14, Stray Version Files & Built-in EDA HTML Report
+
+### Issues Identified
+- `.\install.bat --eda` failed on Python 3.14.3 with `No matching distribution found for ydata-profiling>=4.6` because all `ydata-profiling` releases through `4.18.4` specify `Requires-Python <3.14`.
+- Nine stray empty/redirected files (`0.13`, `1.24`, `1.3`, `10.0`, `2.0`, `3.1`, `3.7`, `4.6`, `68`) appeared in the repository root after running `install.bat`.
+- Updated `src/lightphishai/analysis/eda_report.py` triggered 2 Pyrefly `bad-argument-type` errors (`counts.values` passed to `ax.bar` and `df[c].dtype` passed to `np.issubdtype`) and 1 `Pandas4Warning` on pandas 3.1.2 (`fillna("")` on `float64` columns).
+
+### Root Cause
+- `ydata-profiling` has not published Python 3.14-compatible metadata yet, while `pyproject.toml` and `install.bat` unconditionally requested it.
+- In `install.bat`, `:ensure_pkg` echoed and logged unquoted `%PIP_SPEC%` values containing `>=` (e.g. `numpy>=1.24`), which `cmd.exe` parsed as `>` stdout redirection, writing `[SKIP]`/`[INFO]` lines into files named `1.24`, `2.0`, `10.0`, etc.
+- Pandas 3.x stub typing allows `ExtensionArray`/`Categorical` for `Series.values` and `ExtensionDtype` for `Series.dtype`; `fillna("")` triggers a future compatibility warning on float columns.
+
+### Solutions Implemented
+- Deleted all 9 stray version-named files from the repository root and audited all `.bat` files under the root and `scripts\maintenance\` for unquoted `>`/`<` in `echo` lines (0 remaining issues).
+- Rewrote `install.bat` (saved as ASCII CRLF) so `:ensure_pkg` takes three arguments (`MOD_NAME`, `DISPLAY_NAME`, `PIP_SPEC`), keeping `>=` out of all `echo` and log statements, and skips `ydata-profiling` cleanly when Python is `>= 3.14`.
+- Gated `ydata-profiling` in `pyproject.toml` with `python_version < '3.14'`.
+- Upgraded `src/lightphishai/analysis/eda_report.py` with a self-contained built-in HTML fallback (`_fig_to_b64()`, `_build_builtin_html()`) producing schema/missing table, summary statistics (`na_rep=""`), MD5 image uniqueness/existence audit, class distribution bar chart (`counts.tolist()`), missing-values heatmap, numeric correlation matrix (`pd.api.types.is_numeric_dtype`), and URL length histogram as base64-embedded PNGs. Removed unused `numpy` import.
+
+### Added
+- Built-in pandas + matplotlib HTML EDA report fallback in `src/lightphishai/analysis/eda_report.py`.
+
+### Modified
+- `install.bat` (3-arg `:ensure_pkg`, Python `<3.14` check for `ydata-profiling`, ASCII CRLF verified: `9576` bytes, `0` non-ASCII).
+- `pyproject.toml` (`"ydata-profiling>=4.6; python_version < '3.14'"`).
+- `src/lightphishai/analysis/eda_report.py` (built-in HTML report, Pyrefly typing fixes, removed unused `numpy` import, `na_rep=""` for pandas 3.x cleanliness).
+- `docs/DEPENDENCIES.md`, `docs/TROUBLESHOOTING.md`, `docs/log.md`.
+
+### Removed
+- 9 stray redirected files in repo root: `0.13`, `1.24`, `1.3`, `10.0`, `2.0`, `3.1`, `3.7`, `4.6`, `68`.
+- Unused `import numpy as np` in `src/lightphishai/analysis/eda_report.py`.
+
+### Testing
+- `cmd.exe /c ".\install.bat --help --no-pause"` → exit `0`.
+- `cmd.exe /c ".\install.bat --eda --no-pause"` → exit `0`; verified `.venv` packages skipped, `ydata-profiling` skipped cleanly on Python 3.14, `lightphishai-0.3.0` installed in editable mode, and 0 stray files created in repo root.
+- `cmd.exe /c ".\run.bat test --no-pause"` → exit `0`, **8/8 tests passed** in `4.863s` (`.venv`, Python 3.14.3, `torch 2.16.0`).
+- `cmd.exe /c ".\run.bat eda --csv data\toy_data.csv --out-dir ... --no-pause"` → exit `0`; generated `EDA_Report.xlsx` (`5,508` B), `missing_values_heatmap.png` (`25,994` B), and built-in `EDA_Report.html` (`165,991` B, `4` base64 PNG charts, MD5 image audit, schema & summary tables).
+- `.\.venv\Scripts\python.exe -m lightphishai.analysis.eda_report --csv data\toy_data.csv --out-dir ...` (after `na_rep=""` fix) → exit `0`, zero `Pandas4Warning`s; generated `EDA_Report.xlsx` (`5,507` B), `missing_values_heatmap.png` (`25,994` B), and `EDA_Report.html` (`166,062` B).
+- `cmd.exe /c ".\run.bat eda --csv data\toy_data.csv --no-pause"` → exit `0`, zero warnings; regenerated repository `artifacts\reports\` (`EDA_Report.html` `166,062` B, `EDA_Report.xlsx` `5,508` B, `missing_values_heatmap.png` `25,994` B) with `0` `/mnt/data` references, `4` embedded base64 PNG charts, and valid MD5 image audit.
+- `pyrefly check --python-interpreter-path ".venv\Scripts\python.exe" --min-severity info` → **0 errors, 0 warnings** (re-run verified after final `na_rep=""` cleanup).
+
+### Impact
+- Fresh Windows installs with `--eda` now succeed cleanly on Python 3.14+ without creating stray files or failing on `ydata-profiling`, while still producing a complete self-contained HTML EDA report.
+
+### Remaining Issues
+- `ydata-profiling` interactive profiling remains available only on Python 3.9–3.13 until upstream releases Python 3.14 support.
+
+---
+
+## 2026-12-23 - Numerical Stability Audit & Fixes (OVERFLOW/UNDERFLOW Hardening)
+
+### Issues Identified
+- **Standard FP32 state:** Already **NORMAL** (`0` NaN, `0` Inf, `0` subnormal weights/activations/gradients; `max|w|=3.8318`, `max|act|=16.771`, `0` vanishing grads `<1e-7`).
+- **FP16 OVERFLOW crash (`src/lightphishai/models/encoders.py`):** `TextEncoderTiny.forward()` used `masked_fill(~mask, -1e9)`, raising `RuntimeError: value cannot be converted to type at::Half without overflow`.
+- **FP16 UNDERFLOW -> NaN (`src/lightphishai/training/train.py`):** `torch.log(w.clamp(min=1e-8))` produced `ent=nan` and `grad=[nan, nan, nan]` on extreme attention logits in FP16.
+- **Extreme metadata OVERFLOW -> NaN (`src/lightphishai/models/encoders.py`):** Unclipped raw metadata values `1e20` and `1e35` caused `LayerNorm` variance overflow in `MetadataEncoderMLP` (`logit=nan`, `w=[nan, nan, nan]`).
+- **Transient gradient spikes:** 4 layer gradients exceeded `10.0` (max `28.7677` at Epoch 6 in `core.image_enc.net.0.weight`; caught by `clip_grad_norm_(1.0)`, so weights never diverged).
+
+### Root Cause
+- `-1e9` exceeds FP16 range (`±65504`); `1e-8` underflows/loses precision in FP16 inside `log()`; squaring `1e20` inside `LayerNorm` exceeds FP32 max (`3.4e38`); `GroupNorm` default `eps=1e-5` amplified gradients on near-constant feature maps.
+
+### Solutions Implemented
+- `TextEncoderTiny.forward()`: switched fill value to `-1e4 if out.dtype == torch.float16 else -1e9`.
+- `DSConvBlock` & `ImageEncoderLite`: raised `GroupNorm` `eps=1e-4`.
+- `MetadataEncoderMLP.forward()`: clamped inputs to `[-100.0, 100.0]` in FP16 and `[-1e6, 1e6]` in FP32/BF16 before `LayerNorm`.
+- `AttentionFusion.forward()`: computed `softmax` in FP32 (`torch.softmax(alpha.float() / self.temperature, dim=1).to(alpha.dtype)`).
+- `training/train.py`: computed entropy regularization in FP32 with `clamp(min=1e-12)` (`w32 = w.float().clamp(min=1e-12)`).
+- Added reusable `scripts/check_numerics.py` and regression test `test_numerical_stability_extreme_inputs_and_fp16` in `tests/test_smoke.py`.
+
+### Added
+- `scripts/check_numerics.py`
+- `test_numerical_stability_extreme_inputs_and_fp16` in `tests/test_smoke.py`
+
+### Modified
+- `src/lightphishai/models/encoders.py`, `src/lightphishai/training/train.py`, `tests/test_smoke.py`, `artifacts/models/lightphishai_demo.pt`, `docs/log.md`
+
+### Removed
+- None.
+
+### Testing
+- `scripts/check_numerics.py` before vs. after:
+  - Extreme metadata `1e20` / `1e35`: `NaN` → `finite=True` (`-0.1434` / `-0.1484`).
+  - FP16 fwd+bwd: `RuntimeError` overflow crash → `finite=True`, `loss=0.8076`, `0` non-finite grad tensors.
+  - FP16 extreme entropy (`[0, 20, -20]`): `ent=nan, grad=nan` → `ent=5.96e-8`, finite grads.
+  - Max gradient over 10 FP32 epochs: `28.7677` (4 spikes `>10`) → `18.9409` (1 spike `>10`, clipped at `1.0`).
+  - Demo checkpoint (2 epochs): `val_loss=0.2981` → `0.2949`, `val_acc=1.000`, `val_H=1.085`.
+  - Final classification across FP32, BF16, and FP16: **NORMAL**.
+- Note: negative total loss at Epoch 10 (`-0.0167` pre-fix) is expected for `BCE - 0.05 * H(w)` when `BCE < 0.05 * H(w)`, not underflow.
+
+### Impact
+- Model is now numerically **NORMAL** across FP32, BF16, and FP16, robust to extreme unclipped metadata and all-pad URLs, with slightly lower demo validation loss (`0.2949`).
+
+### Remaining Issues
+- Real-world dataset benchmarking and ONNX Runtime FP32/FP16 parity testing remain pending optional packages.
+
+---
+
 ## 2026-12-23 - Model Upgrade (`v0.3.0` / `v2`) & Full Research Rewrite of IEEE Paper
 
 ### Issues Identified

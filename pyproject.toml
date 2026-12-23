@@ -31,7 +31,7 @@ eda = [
     "matplotlib>=3.7",
     "seaborn>=0.13",
     "openpyxl>=3.1",
-    "ydata-profiling>=4.6",
+    "ydata-profiling>=4.6; python_version < '3.14'",
 ]
 
 [tool.setuptools]

@@ -143,44 +143,50 @@ if errorlevel 1 (
     )
 )
 
-REM --- Step 4: Install missing or incompatible core dependencies ---
+REM --- Step 4: Install missing core dependencies ---
 echo.
 echo [INFO] Checking core dependencies...
 set "PKG_FAILED=0"
-call :ensure_pkg torch "torch>=2.0"
-call :ensure_pkg numpy "numpy>=1.24"
-call :ensure_pkg pandas "pandas>=2.0"
-call :ensure_pkg PIL "pillow>=10.0"
-call :ensure_pkg sklearn "scikit-learn>=1.3"
+call :ensure_pkg torch "torch" "torch>=2.0"
+call :ensure_pkg numpy "numpy" "numpy>=1.24"
+call :ensure_pkg pandas "pandas" "pandas>=2.0"
+call :ensure_pkg PIL "pillow" "pillow>=10.0"
+call :ensure_pkg sklearn "scikit-learn" "scikit-learn>=1.3"
 if "%PKG_FAILED%"=="1" goto :finish_err
 
 REM --- Step 5: Install optional extras if requested ---
 if "%INSTALL_ONNX%"=="1" (
     echo.
     echo [INFO] Checking ONNX extras...
-    call :ensure_pkg onnx "onnx>=1.15"
-    call :ensure_pkg onnxruntime "onnxruntime>=1.17"
+    call :ensure_pkg onnx "onnx" "onnx>=1.15"
+    call :ensure_pkg onnxruntime "onnxruntime" "onnxruntime>=1.17"
     if "%PKG_FAILED%"=="1" goto :finish_err
 )
 
 if "%INSTALL_EXPLAIN%"=="1" (
     echo.
     echo [INFO] Checking explainability extras...
-    call :ensure_pkg shap "shap>=0.45"
-    call :ensure_pkg lime "lime>=0.2"
-    call :ensure_pkg matplotlib "matplotlib>=3.7"
-    call :ensure_pkg openpyxl "openpyxl>=3.1"
+    call :ensure_pkg shap "shap" "shap>=0.45"
+    call :ensure_pkg lime "lime" "lime>=0.2"
+    call :ensure_pkg matplotlib "matplotlib" "matplotlib>=3.7"
+    call :ensure_pkg openpyxl "openpyxl" "openpyxl>=3.1"
     if "%PKG_FAILED%"=="1" goto :finish_err
 )
 
 if "%INSTALL_EDA%"=="1" (
     echo.
     echo [INFO] Checking EDA extras...
-    call :ensure_pkg matplotlib "matplotlib>=3.7"
-    call :ensure_pkg seaborn "seaborn>=0.13"
-    call :ensure_pkg openpyxl "openpyxl>=3.1"
-    call :ensure_pkg ydata_profiling "ydata-profiling>=4.6"
-    if "%PKG_FAILED%"=="1" goto :finish_err
+    call :ensure_pkg matplotlib "matplotlib" "matplotlib>=3.7"
+    call :ensure_pkg seaborn "seaborn" "seaborn>=0.13"
+    call :ensure_pkg openpyxl "openpyxl" "openpyxl>=3.1"
+    "%VENV_PY%" -c "import sys; sys.exit(0 if sys.version_info < (3, 14) else 1)" >nul 2>&1
+    if errorlevel 1 (
+        echo [SKIP] ydata-profiling requires Python below 3.14; built-in HTML EDA report will be used instead.
+        echo [%DATE% %TIME%] [SKIP] ydata-profiling unsupported on Python 3.14+>>"%LOG_FILE%"
+    ) else (
+        call :ensure_pkg ydata_profiling "ydata-profiling" "ydata-profiling>=4.6"
+        if "%PKG_FAILED%"=="1" goto :finish_err
+    )
 )
 
 REM --- Step 6: Ensure local lightphishai package is editable-installed ---
@@ -188,7 +194,7 @@ echo.
 echo [INFO] Checking local lightphishai package...
 "%VENV_PY%" -c "import importlib.util, pathlib, sys; spec = importlib.util.find_spec('lightphishai'); expected = (pathlib.Path(r'%~dp0src') / 'lightphishai' / '__init__.py').resolve(); ok = spec is not None and spec.origin is not None and pathlib.Path(spec.origin).resolve() == expected; sys.exit(0 if ok else 1)" >nul 2>&1
 if errorlevel 1 (
-    call :ensure_pkg setuptools "setuptools>=68"
+    call :ensure_pkg setuptools "setuptools" "setuptools>=68"
     if "%PKG_FAILED%"=="1" goto :finish_err
     echo [INFO] Installing LightPhishAI in editable mode...
     "%VENV_PY%" -m pip install -e . --no-build-isolation --no-deps
@@ -222,7 +228,7 @@ echo Installs only missing LightPhishAI dependencies into .venv.
 echo   --all       Install all optional extras (onnx, explain, eda)
 echo   --onnx      Install ONNX export and verification packages
 echo   --explain   Install SHAP/LIME explainability packages
-echo   --eda       Install EDA report packages (includes ydata-profiling)
+echo   --eda       Install EDA report packages (ydata-profiling skipped on Python 3.14+)
 echo   --no-pause  Exit without waiting for a keypress
 goto :finish_ok
 
@@ -247,23 +253,24 @@ exit /b 0
 
 :ensure_pkg
 set "MOD_NAME=%~1"
-set "PIP_SPEC=%~2"
+set "DISPLAY_NAME=%~2"
+set "PIP_SPEC=%~3"
 "%VENV_PY%" -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)" "%MOD_NAME%" >nul 2>&1
 if not errorlevel 1 (
-    echo [SKIP] %PIP_SPEC% already installed - %MOD_NAME% found.
-    echo [%DATE% %TIME%] [SKIP] %PIP_SPEC%>>"%LOG_FILE%"
+    echo [SKIP] %DISPLAY_NAME% already installed - %MOD_NAME% found.
+    echo [%DATE% %TIME%] [SKIP] %DISPLAY_NAME%>>"%LOG_FILE%"
     exit /b 0
 )
-echo [INFO] Installing missing package: %PIP_SPEC% ...
+echo [INFO] Installing missing package: %DISPLAY_NAME% ...
 "%VENV_PY%" -m pip install "%PIP_SPEC%"
 if errorlevel 1 (
-    echo [ERROR] Failed to install %PIP_SPEC%. Check your internet connection or Python compatibility.
-    echo [%DATE% %TIME%] [ERROR] failed to install %PIP_SPEC%>>"%LOG_FILE%"
+    echo [ERROR] Failed to install %DISPLAY_NAME%. Check your internet connection or Python compatibility.
+    echo [%DATE% %TIME%] [ERROR] failed to install %DISPLAY_NAME%>>"%LOG_FILE%"
     set "PKG_FAILED=1"
     exit /b 1
 )
-echo [OK] Installed %PIP_SPEC%.
-echo [%DATE% %TIME%] [OK] installed %PIP_SPEC%>>"%LOG_FILE%"
+echo [OK] Installed %DISPLAY_NAME%.
+echo [%DATE% %TIME%] [OK] installed %DISPLAY_NAME%>>"%LOG_FILE%"
 exit /b 0
 
 :finish_ok

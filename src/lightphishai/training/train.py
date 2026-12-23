@@ -208,8 +208,9 @@ def train(
             logits, w = model(url_ids, imgs, meta)
             bce = criterion(logits, y_smooth)
             if entropy_lambda > 0.0:
-                ent = -(w * torch.log(w.clamp(min=1e-8))).sum(dim=1).mean()
-                loss = bce - entropy_lambda * ent
+                w32 = w.float().clamp(min=1e-12)
+                ent = -(w32 * torch.log(w32)).sum(dim=1).mean()
+                loss = bce - entropy_lambda * ent.to(bce.dtype)
             else:
                 loss = bce
             loss.backward()

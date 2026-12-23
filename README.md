@@ -1,5 +1,8 @@
 # LightPhishAI (Reference Implementation)
 
+[![CI](https://github.com/saicharan-bhuthkuri/LightPhishAI/actions/workflows/ci.yml/badge.svg)](https://github.com/saicharan-bhuthkuri/LightPhishAI/actions/workflows/ci.yml)
+[![Release](https://github.com/saicharan-bhuthkuri/LightPhishAI/actions/workflows/release.yml/badge.svg)](https://github.com/saicharan-bhuthkuri/LightPhishAI/releases)
+
 Lightweight, offline-runnable **multimodal phishing detection** reference implementation aimed at IoT/edge devices.
 
 It fuses three modalities through adaptive attention to return a binary label (`0` = legitimate, `1` = phishing), phishing probability, and attention weights over `[text, image, metadata]`:
@@ -31,9 +34,12 @@ LightPhishAI/
 ├── requirements.txt            # Core dependencies
 ├── .env.example                # Optional runtime env vars (no credentials)
 ├── .gitignore
+├── .github/                    # GitHub Actions CI, auto-release & Dependabot
 ├── src/lightphishai/           # Core package (data, models, training, inference, export, analysis, utils)
 ├── scripts/
 │   ├── run_demo.py             # Demo entry point
+│   ├── check_numerics.py       # Numerical stability audit (FP32/BF16/FP16)
+│   ├── release_notes.py        # Version check & changelog extraction for auto-releases
 │   ├── env_tools.py            # Stdlib helper CLI for maintenance scripts
 │   ├── menu_cli.py             # Interactive menu backend for menu.bat
 │   └── maintenance/            # build.bat, clean.bat, update.bat, check.bat, backup.bat, uninstall.bat

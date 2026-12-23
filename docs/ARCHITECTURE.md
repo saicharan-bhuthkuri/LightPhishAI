@@ -23,7 +23,7 @@ LightPhishAI/
 │   │   ├── export_onnx.py          # ONNX export + companion .meta.json
 │   │   └── verify.py               # ONNX checker + runtime finiteness/normalization check
 │   ├── analysis/
-│   │   ├── eda_report.py           # Excel stats, heatmap & optional ydata-profiling HTML
+│   │   ├── eda_report.py           # Plain-English Markdown report, PNG charts, Excel stats & optional HTML
 │   │   └── explain_shap_lime.py    # SHAP & LIME metadata attributions on real URL/image
 │   └── utils/
 │       └── paths.py                # Single source of truth for repo/data/artifact paths

@@ -152,6 +152,25 @@ class TestLightPhishAI(unittest.TestCase):
             self.assertGreater(stats.p50_ms, 0.0)
             self.assertIn("image_enc", stats.module_params)
 
+    def test_numerical_stability_extreme_inputs_and_fp16(self):
+        model = LightPhishAI(vocab_size=40, meta_in_dim=3)
+        model.eval()
+        url_ids = torch.tensor([[2, 3, 4, 0, 0, 0], [0, 0, 0, 0, 0, 0]], dtype=torch.long)
+        img = torch.rand(2, 3, 224, 224, dtype=torch.float32)
+        extreme_meta = torch.tensor([[1e35, -1e35, 1e20], [1e-35, 0.0, 1e-35]], dtype=torch.float32)
+        with torch.no_grad():
+            z, w = model(url_ids, img, extreme_meta)
+        self.assertTrue(torch.isfinite(z).all())
+        self.assertTrue(torch.isfinite(w).all())
+
+        model_fp16 = LightPhishAI(vocab_size=40, meta_in_dim=3).to(dtype=torch.float16)
+        model_fp16.load_state_dict({k: v.to(dtype=torch.float16) for k, v in model.state_dict().items()})
+        model_fp16.eval()
+        with torch.no_grad():
+            z16, w16 = model_fp16(url_ids, img.to(dtype=torch.float16), torch.zeros(2, 3, dtype=torch.float16))
+        self.assertTrue(torch.isfinite(z16).all())
+        self.assertTrue(torch.isfinite(w16).all())
+
 
 if __name__ == "__main__":
     unittest.main()
