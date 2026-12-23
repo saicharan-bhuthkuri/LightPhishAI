@@ -2,6 +2,41 @@
 
 Chronological record of verified engineering changes made to LightPhishAI. No historical entries or test results are fabricated.
 
+## 2026-12-23 - Fix `ci.yml` Release-Helper Check for Auto-Bumped Versions
+
+### Issues Identified
+- After `release.yml` auto-bumped `pyproject.toml` and `src/lightphishai/__init__.py` to `0.4.0` (`d6a3b0b`), CI's `Verify release helper script` step failed on PR #1 (`51344409986`) with exit code `2` (`No changelog section found for v0.4.0`).
+
+### Root Cause
+- `.github/workflows/ci.yml` required `docs/CHANGELOG.md` to contain a manual `## [<current_version>]` section, even though auto-releases fall back to GitHub's `--generate-notes` when no matching section exists.
+
+### Solutions Implemented
+- Synced local repo via `git pull --tags origin main` (pulled `d6a3b0b` and tags `v0.3.0`, `v0.4.0`).
+- Updated `.github/workflows/ci.yml` → `Verify release helper script` to validate `version`, `check-tag`, `next-version`, and `notes` extraction against the historical `0.3.0` section instead of failing on auto-bumped versions.
+
+### Added
+- None.
+
+### Modified
+- `.github/workflows/ci.yml`
+- `docs/log.md`
+
+### Removed
+- None.
+
+### Testing
+- Verified `release.yml` auto-release `51343976390` succeeded in `1m32s`, publishing `LightPhishAI v0.4.0` (`Latest`) and committing `d6a3b0b` back to `main`.
+- Verified GitHub `/languages` API now reports `{ Python: 132220, Batchfile: 42346, Typst: 30299, TeX: 9545 }` (`0%` HTML).
+- Verified `scripts/release_notes.py` commands locally (`version` → `0.4.0`, `check-tag --tag v0.4.0` → exit `0`, `next-version --tags="v0.4.0"` → `0.5.0 true`, `notes --version 0.3.0` → exit `0`).
+
+### Impact
+- Future auto-bumped versions (`v0.4.0`, `v0.5.0`, ...) pass CI cleanly even without a manual `CHANGELOG.md` entry.
+
+### Remaining Issues
+- Dependabot PRs `#1`, `#2`, and `#3` remain open for user review (re-test/rebase after this CI fix).
+
+---
+
 ## 2026-12-23 - Automatic Minor Version Bumping & Releases on Every `main` Push
 
 ### Issues Identified
