@@ -20,20 +20,19 @@ Workflows live under `.github/workflows/`:
   - Tests across `ubuntu-latest` (Python `3.10`, `3.12`) and `windows-latest` (Python `3.12`) using CPU-only PyTorch: `compileall`, `unittest`, `scripts/check_numerics.py`, and EDA Markdown report generation.
   - Builds both `.whl` and `.tar.gz` distributions, verifies `scripts/release_notes.py`, and uploads `lightphishai-dist` artifacts (14-day retention).
   - Verifies Windows `.bat` help flags and enforces pure ASCII + CRLF line endings on every `.bat` file.
-- **[Release](.github/workflows/release.yml):** Automatically publishes GitHub Releases with zero extra secrets (uses built-in `GITHUB_TOKEN` with `contents: write`).
-  - **Automatic on `main`:** reads `[project].version` from `pyproject.toml`. If tag `v<version>` does not exist yet on GitHub, it runs bytecode/unit/numerical checks, builds wheel + sdist + `SHA256SUMS.txt`, extracts release notes from `docs/CHANGELOG.md` via `scripts/release_notes.py`, creates tag `v<version>`, and publishes the GitHub Release.
-  - **Tag push (`v*.*.*`):** verifies the pushed tag matches `pyproject.toml` before testing, building, and publishing the release.
+- **[Release](.github/workflows/release.yml):** Automatically increments, tags, builds, and publishes a new GitHub Release on **every push to `main`** (zero extra secrets — uses built-in `GITHUB_TOKEN` with `contents: write`).
+  - **Auto-increment rule (default = minor):** reads the highest `vX.Y.Z` tag and `pyproject.toml`. If you already bumped `pyproject.toml` manually above the latest tag, it releases that exact version. Otherwise it auto-bumps the minor version (`v0.3.0` → `v0.4.0` → `v0.5.0` → ...).
+  - **Commit-message overrides:** add `[patch]` for a patch bump (`0.4.0` → `0.4.1`), `[major]` for a major bump (`0.4.0` → `1.0.0`), or `[skip release]` to skip releasing a commit.
+  - **What it does:** updates `pyproject.toml` and `src/lightphishai/__init__.py`, verifies bytecode/tests/numerical stability (`-u -X faulthandler`), builds `.whl` + `.tar.gz` + `SHA256SUMS.txt`, commits `chore(release): vX.Y.Z [skip ci]` back to `main`, creates tag `vX.Y.Z`, and publishes the GitHub Release (using `docs/CHANGELOG.md` when a matching section exists, or GitHub's `--generate-notes` automatically).
+  - **Tag push (`v*.*.*`):** verifies the pushed tag matches `pyproject.toml` before testing, building, and publishing.
   - **Manual (`workflow_dispatch`):** supports an optional `prerelease` toggle.
 - **[Dependabot](.github/dependabot.yml):** Checks `pip` and `github-actions` weekly (up to 5 open PRs each).
 
 ### How to Ship a New Version
 
-1. Bump `version` in `pyproject.toml` (e.g., `0.3.0` → `0.3.1`).
-2. Add a matching `## [0.3.1] - YYYY-MM-DD` section to `docs/CHANGELOG.md`.
-3. Update `docs/log.md`.
-4. Commit and push to `main` — GitHub Actions automatically tags `v0.3.1`, attaches `.whl`, `.tar.gz`, and `SHA256SUMS.txt`, and publishes the release.
+Just **commit and push to `main`** — GitHub Actions automatically bumps `v0.3.0` → `v0.4.0` → `v0.5.0`…, updates `pyproject.toml` and `src/lightphishai/__init__.py`, tags the commit, attaches `.whl`/`.tar.gz`/`SHA256SUMS.txt`, and publishes the GitHub Release. *(Remember to `git pull` before your next local commit so you pick up the bot's `chore(release)` commit.)*
 
-*(Or push a matching tag directly: `git tag v0.3.1 && git push origin v0.3.1`.)*
+*(Optional: include `[patch]` or `[major]` in your commit message, or `[skip release]` to push without cutting a new release.)*
 
 ## 3. Export for IoT / Edge Deployment (ONNX)
 

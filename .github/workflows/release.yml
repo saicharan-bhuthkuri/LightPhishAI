@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   release:
-    name: Verify, Build & Publish Release
+    name: Auto-Version, Verify, Build & Publish Release
     runs-on: ubuntu-latest
     env:
       PYTHONUTF8: "1"
@@ -47,31 +47,48 @@ jobs:
         id: meta
         shell: bash
         run: |
-          VERSION=$(python scripts/release_notes.py version)
-          TAG="v${VERSION}"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          git fetch --tags --force
+          COMMIT_MSG=$(git log -1 --pretty=%B)
 
           PRERELEASE="false"
-          if [[ "${{ inputs.prerelease }}" == "true" ]] || [[ "$VERSION" =~ (a|b|rc|alpha|beta|dev|-) ]]; then
+          if [[ "${{ inputs.prerelease }}" == "true" ]]; then
             PRERELEASE="true"
           fi
-          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             python scripts/release_notes.py check-tag --tag "$GITHUB_REF_NAME"
+            VERSION=$(python scripts/release_notes.py version)
+            echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+            echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+            echo "needs_bump=false" >> "$GITHUB_OUTPUT"
             echo "is_tag=true" >> "$GITHUB_OUTPUT"
+            echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_tag=false" >> "$GITHUB_OUTPUT"
-            if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
-              echo "[SKIP] Tag ${TAG} already exists on origin. Bump pyproject.toml version to trigger a new auto-release."
-              echo "should_release=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "[INFO] Tag ${TAG} does not exist yet. Auto-release will run."
-              echo "should_release=true" >> "$GITHUB_OUTPUT"
-            fi
+            exit 0
           fi
+
+          if [[ "$COMMIT_MSG" == chore\(release\):* ]] || [[ "$COMMIT_MSG" == *"[skip release]"* ]]; then
+            echo "[SKIP] Release commit or [skip release] marker detected."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          ALL_TAGS=$(git tag -l "v*" | tr '\n' ' ')
+          read -r VERSION NEEDS_BUMP < <(python scripts/release_notes.py next-version --tags="$ALL_TAGS" --message="$COMMIT_MSG" --json-line)
+          TAG="v${VERSION}"
+          echo "[INFO] Resolved next release: ${TAG} (needs_bump=${NEEDS_BUMP})"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "needs_bump=${NEEDS_BUMP}" >> "$GITHUB_OUTPUT"
+          echo "is_tag=false" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+
+      - name: Bump version in pyproject.toml and __init__.py
+        if: steps.meta.outputs.should_release == 'true' && steps.meta.outputs.needs_bump == 'true'
+        shell: bash
+        run: |
+          python scripts/release_notes.py bump --version "${{ steps.meta.outputs.version }}"
 
       - name: Install CPU PyTorch, project, and build tooling
         if: steps.meta.outputs.should_release == 'true'
@@ -107,6 +124,18 @@ jobs:
             echo "has_notes=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Commit bumped version back to main
+        if: steps.meta.outputs.should_release == 'true' && steps.meta.outputs.needs_bump == 'true'
+        id: commit_bump
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml src/lightphishai/__init__.py
+          git commit -m "chore(release): ${{ steps.meta.outputs.tag }} [skip ci]"
+          git push origin HEAD:main
+          echo "target_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Upload release assets artifact
         if: steps.meta.outputs.should_release == 'true'
         uses: actions/upload-artifact@v4
@@ -122,11 +151,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
+          TARGET_SHA="${{ steps.commit_bump.outputs.target_sha || github.sha }}"
           ARGS=("$TAG" dist/* --title "LightPhishAI ${TAG}")
           if [[ "${{ steps.meta.outputs.is_tag }}" == "true" ]]; then
             ARGS+=(--verify-tag)
           else
-            ARGS+=(--target "${GITHUB_SHA}")
+            ARGS+=(--target "$TARGET_SHA")
           fi
           if [[ "${{ steps.meta.outputs.prerelease }}" == "true" ]]; then
             ARGS+=(--prerelease)

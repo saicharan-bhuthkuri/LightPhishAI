@@ -2,6 +2,48 @@
 
 Chronological record of verified engineering changes made to LightPhishAI. No historical entries or test results are fabricated.
 
+## 2026-12-23 - Automatic Minor Version Bumping & Releases on Every `main` Push
+
+### Issues Identified
+- Previously, `.github/workflows/release.yml` skipped creating a release on pushes to `main` unless `pyproject.toml` was bumped manually.
+- `src/lightphishai/__init__.py` also stored `__version__ = "0.3.0"`, which needed to stay synchronized with `pyproject.toml`.
+
+### Root Cause
+- `release.yml` only checked whether `v<pyproject.version>` already existed and did not compute or commit the next version automatically.
+
+### Solutions Implemented
+- Extended `scripts/release_notes.py` with `compute_next_version()`, `next-version`, `bump_version_files()`, and `bump`:
+  - Default auto-bump on `main` is **minor** (`v0.3.0` → `v0.4.0` → `v0.5.0` → ...).
+  - Supports `[patch]`, `[major]`, and `[skip release]` commit-message markers, and respects manual bumps already above the highest `vX.Y.Z` tag.
+  - Keeps `pyproject.toml` and `src/lightphishai/__init__.py` in sync.
+- Updated `.github/workflows/release.yml` to fetch tags, compute the next version safely (reading commit message via `git log -1 --pretty=%B` instead of template interpolation), bump both version files, run tests + numerical audit (`-u -X faulthandler`), build `.whl`/`.tar.gz`/`SHA256SUMS.txt`, commit `chore(release): vX.Y.Z [skip ci]` back to `main`, create the tag, and publish the GitHub Release (using `docs/CHANGELOG.md` when present, otherwise `--generate-notes`).
+- Published historical releases `v0.1.0` (`d4be8ee`) and `v0.2.0` (`6b8eeea`) with `--latest=false` so `v0.3.0` stayed `Latest`.
+- Updated `docs/DEPLOYMENT.md` to document automatic version bumping.
+
+### Added
+- `compute_next_version()`, `bump_version_files()`, `next-version`, and `bump` in `scripts/release_notes.py`.
+
+### Modified
+- `scripts/release_notes.py`, `.github/workflows/release.yml`, `docs/DEPLOYMENT.md`, `docs/log.md`.
+
+### Removed
+- None.
+
+### Testing
+- Tested `scripts/release_notes.py next-version` locally across default minor (`v0.3.0` → `0.4.0 true`), next push (`v0.4.0` → `0.5.0 true`), `[patch]` (`0.3.1 true`), `[major]` (`1.0.0 true`), and manual pre-bump (`0.3.0` ahead of `v0.1.0 v0.2.0` → `0.3.0 false`).
+- Tested `bump_version_files()` against temporary copies of `pyproject.toml` and `__init__.py` (verified both updated cleanly without touching repo files).
+- `pyrefly check --python-interpreter-path ".venv\Scripts\python.exe" --min-severity info` → **`INFO 0 errors`** (0 warnings).
+- Verified `release.yml` YAML has no tabs and valid UTF-8.
+
+### Impact
+- Every push to `main` now automatically cuts the next version (`v0.4.0`, `v0.5.0`, ...) with built wheel/sdist, checksums, release notes, and synchronized version strings.
+
+### Remaining Issues
+- After each auto-release commits `chore(release): vX.Y.Z [skip ci]` to `main`, run `git pull` locally before pushing new commits.
+- GitHub `/languages` API still awaits GitHub's background Linguist re-index (`main` has `0` `.html` files).
+
+---
+
 ## 2026-12-23 - Enable Unbuffered Output & `faulthandler` in CI/Release Audits
 
 ### Issues Identified
