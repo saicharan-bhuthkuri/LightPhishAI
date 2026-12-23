@@ -14,4 +14,5 @@
 | `RuntimeWarning: ... found in sys.modules after import of package` | Eager imports in a subpackage `__init__.py` | Fixed in `0.2.0` via lazy `__getattr__` exports; ensure local edits keep subpackage imports lazy. |
 | Stale red squiggles in VS Code / Antigravity Problems panel | Cached language server state after file moves/config changes | Run **Pyrefly: Restart Client** from the Command Palette and close tabs for deleted files. |
 | `UnicodeEncodeError` on Windows console | Non-UTF-8 `cp1252` code page | Use `run.bat` (sets `PYTHONUTF8=1`) or set `PYTHONUTF8=1` in your shell. |
+| `Windows fatal exception: code 0xc000001d` in `torch/nn/modules/rnn.py` (`bf16` CPU) | Host Windows CPU lacks instruction support used by PyTorch's native `bfloat16` GRU kernel | Use `float32` (default) or `float16` on Windows CPU. `scripts/check_numerics.py` isolates `bf16` CPU GRU probing in a subprocess and skips gracefully on `0xc000001d`. |
 | `pip` install fails behind proxy/offline | No internet connectivity | Install wheels offline via `pip install --no-index --find-links=<wheel_dir> -r requirements.txt`. |

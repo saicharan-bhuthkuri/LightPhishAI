@@ -1,6 +1,8 @@
 """Comprehensive numerical-stability diagnostic for LightPhishAI (FP32 / BF16 / FP16)."""
 
+import argparse
 import math
+import subprocess
 import sys
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -22,6 +24,37 @@ from lightphishai.models.network import LightPhishAI
 from lightphishai.training.train import _split_dataframe, set_seed
 
 FP32_TINY = torch.finfo(torch.float32).tiny
+_WIN_ILLEGAL_INSTRUCTION_CODES = {0xC000001D, 0xC000001D - (1 << 32)}
+
+
+def _run_precision_case(dtype_name: str, ckpt_path: str) -> int:
+    dt = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}[dtype_name]
+    model, tok, _ = load_model(ckpt_path, device="cpu")
+    mt = LightPhishAI(vocab_size=len(tok.vocab), meta_in_dim=3).to(dtype=dt)
+    mt.load_state_dict({k: v.to(dtype=dt) for k, v in model.state_dict().items()})
+    mt.eval()
+    u_test = torch.tensor([tok.encode("https://www.university.org/account/78"), [0] * 96], dtype=torch.long)
+    im_test = torch.rand(2, 3, 224, 224, dtype=dt)
+    m_test = torch.tensor([[0.5, 1.0, 0.5], [0.0, 0.0, 0.0]], dtype=dt)
+    with torch.no_grad():
+        z, w = mt(u_test, im_test, m_test)
+    fin = bool(torch.isfinite(z).all() and torch.isfinite(w).all())
+    print(f"  {dtype_name} fwd: finite={fin} z={z.squeeze(-1).tolist()} w0={[round(x, 4) for x in w[0].tolist()]} w1={[round(x, 4) for x in w[1].tolist()]}")
+    mt.train()
+    u_tr = u_test[:1]
+    im_tr = im_test[:1]
+    m_tr = m_test[:1]
+    y_tr = torch.tensor([[1.0]], dtype=dt)
+    z_tr, w_tr = mt(u_tr, im_tr, m_tr)
+    bce = nn.functional.binary_cross_entropy_with_logits(z_tr, y_tr)
+    ent = -(w32 := w_tr.float().clamp(min=1e-12)) * torch.log(w32)
+    loss_tr = bce - 0.05 * ent.sum(dim=1).mean().to(bce.dtype)
+    loss_tr.backward()
+    bad_g = sum(
+        1 for p in mt.parameters() if p.grad is not None and not bool(torch.isfinite(p.grad).all())
+    )
+    print(f"  {dtype_name} bwd: loss={float(loss_tr.item()):.4f} finite_loss={bool(torch.isfinite(loss_tr))} non_finite_grad_tensors={bad_g}")
+    return 0 if (fin and bool(torch.isfinite(loss_tr)) and bad_g == 0) else 1
 
 
 def inspect_tensor(t: torch.Tensor) -> Dict[str, float]:
@@ -46,7 +79,14 @@ def inspect_tensor(t: torch.Tensor) -> Dict[str, float]:
 
 
 def main() -> int:
-    ckpt_path = str(PROJECT_ROOT / "artifacts" / "models" / "lightphishai_demo.pt")
+    ap = argparse.ArgumentParser(description="Numerical-stability diagnostic for LightPhishAI.")
+    ap.add_argument("--probe-dtype", choices=["fp32", "bf16", "fp16"], default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--ckpt", default=str(PROJECT_ROOT / "artifacts" / "models" / "lightphishai_demo.pt"), help=argparse.SUPPRESS)
+    args = ap.parse_args()
+    if args.probe_dtype is not None:
+        return _run_precision_case(args.probe_dtype, args.ckpt)
+
+    ckpt_path = args.ckpt
     csv_path = str(PROJECT_ROOT / "data" / "toy_data.csv")
     img_dir = str(PROJECT_ROOT / "data" / "images")
 
@@ -193,35 +233,34 @@ def main() -> int:
             print(f"  {cname:18s}: logit={z.item():+.4f} prob={torch.sigmoid(z).item():.4f} w={[round(x, 4) for x in w.squeeze(0).tolist()]} finite={ok}")
 
     print("\n=== 5. PRECISION STRESS TEST (FP32 / BF16 / FP16) ===")
-    for dtype_name, dt in [("fp32", torch.float32), ("bf16", torch.bfloat16), ("fp16", torch.float16)]:
-        try:
-            mt = LightPhishAI(vocab_size=len(tok.vocab), meta_in_dim=3).to(dtype=dt)
-            mt.load_state_dict({k: v.to(dtype=dt) for k, v in model.state_dict().items()})
-            mt.eval()
-            u_test = torch.tensor([tok.encode("https://www.university.org/account/78"), [0] * 96], dtype=torch.long)
-            im_test = torch.rand(2, 3, 224, 224, dtype=dt)
-            m_test = torch.tensor([[0.5, 1.0, 0.5], [0.0, 0.0, 0.0]], dtype=dt)
-            with torch.no_grad():
-                z, w = mt(u_test, im_test, m_test)
-            fin = bool(torch.isfinite(z).all() and torch.isfinite(w).all())
-            print(f"  {dtype_name} fwd: finite={fin} z={z.squeeze(-1).tolist()} w0={[round(x, 4) for x in w[0].tolist()]} w1={[round(x, 4) for x in w[1].tolist()]}")
-            # Also check FP16/BF16 training backward pass (entropy term check!)
-            mt.train()
-            u_tr = u_test[:1]
-            im_tr = im_test[:1]
-            m_tr = m_test[:1]
-            y_tr = torch.tensor([[1.0]], dtype=dt)
-            z_tr, w_tr = mt(u_tr, im_tr, m_tr)
-            bce = nn.functional.binary_cross_entropy_with_logits(z_tr, y_tr)
-            ent = -(w32 := w_tr.float().clamp(min=1e-12)) * torch.log(w32)
-            loss_tr = bce - 0.05 * ent.sum(dim=1).mean().to(bce.dtype)
-            loss_tr.backward()
-            bad_g = sum(
-                1 for p in mt.parameters() if p.grad is not None and not bool(torch.isfinite(p.grad).all())
+    for dtype_name in ("fp32", "bf16", "fp16"):
+        if sys.platform == "win32" and dtype_name == "bf16":
+            # Isolate native BF16 CPU GRU in a child process because older Windows
+            # CPU SKUs without BF16 instructions trap with 0xc000001d (illegal instruction).
+            proc = subprocess.run(
+                [sys.executable, "-u", __file__, "--probe-dtype", dtype_name, "--ckpt", ckpt_path],
+                capture_output=True,
+                text=True,
+                check=False,
             )
-            print(f"  {dtype_name} bwd: loss={float(loss_tr.item()):.4f} finite_loss={bool(torch.isfinite(loss_tr))} non_finite_grad_tensors={bad_g}")
+            if proc.returncode == 0:
+                print(proc.stdout.rstrip())
+            elif proc.returncode in _WIN_ILLEGAL_INSTRUCTION_CODES or "0xc000001d" in proc.stderr.lower():
+                print("  [SKIP] bf16 CPU GRU trapped with 0xc000001d (illegal instruction) on this Windows CPU.")
+            else:
+                if proc.stdout:
+                    print(proc.stdout.rstrip())
+                if proc.stderr:
+                    print(proc.stderr.rstrip(), file=sys.stderr)
+                return proc.returncode or 1
+            continue
+        try:
+            rc = _run_precision_case(dtype_name, ckpt_path)
+            if rc != 0:
+                return rc
         except Exception as exc:
             print(f"  {dtype_name} FAILED: {type(exc).__name__}: {exc}")
+            return 1
 
     print("\n=== 6. EXTREME ATTENTION LOGIT / ENTROPY CHECK (FP16) ===")
     for dtype_name, dt in [("fp32", torch.float32), ("bf16", torch.bfloat16), ("fp16", torch.float16)]:

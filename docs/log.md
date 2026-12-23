@@ -2,6 +2,44 @@
 
 Chronological record of verified engineering changes made to LightPhishAI. No historical entries or test results are fabricated.
 
+## 2026-12-23 - Fix Windows `0xc000001d` Illegal-Instruction Crash in `check_numerics.py` (`bf16` CPU GRU)
+
+### Issues Identified
+- With `-u -X faulthandler` enabled, `Test (windows-latest / Python 3.12)` revealed the exact crash in `scripts/check_numerics.py`:
+  - `Windows fatal exception: code 0xc000001d` (`STATUS_ILLEGAL_INSTRUCTION`) inside `torch/nn/modules/rnn.py`, line `1441` (`forward`), called from `src/lightphishai/models/encoders.py`, line `90` (`self.gru(seq)`), immediately after `fp32 bwd` passed during the `bf16` CPU stress test.
+
+### Root Cause
+- Some GitHub-hosted `windows-latest` CPU SKUs do not support the instruction set used by PyTorch's native `bfloat16` CPU GRU kernel, triggering an uncatchable hardware `0xc000001d` trap. Because `try/except` cannot catch illegal-instruction faults, the entire CI audit aborted.
+
+### Solutions Implemented
+- Refactored Section 5 of `scripts/check_numerics.py` into `_run_precision_case()` with an internal `--probe-dtype` CLI flag.
+- On `win32`, the `bf16` CPU GRU check runs in an isolated subprocess:
+  - When supported (`returncode == 0`), real `bf16 fwd`/`bwd` measurements print unchanged.
+  - When the host CPU traps with `0xc000001d` (`3221225501` / `-1073741795`), it logs `[SKIP] bf16 CPU GRU trapped with 0xc000001d...` and continues to `fp16` and Section 6.
+  - Any other failure propagates non-zero exit status cleanly.
+- Documented the `0xc000001d` Windows BF16 CPU limitation in `docs/TROUBLESHOOTING.md`.
+
+### Added
+- `_run_precision_case()`, `_WIN_ILLEGAL_INSTRUCTION_CODES`, and `--probe-dtype` subprocess isolation in `scripts/check_numerics.py`.
+
+### Modified
+- `scripts/check_numerics.py`, `docs/TROUBLESHOOTING.md`, `docs/log.md`.
+
+### Removed
+- None.
+
+### Testing
+- Local `.\.venv\Scripts\python.exe -u -X faulthandler scripts\check_numerics.py` → exit `0`; subprocess `bf16` probe passed cleanly (`bf16 fwd: finite=True`, `bf16 bwd: loss=0.9531 finite_loss=True non_finite_grad_tensors=0`), plus `fp32` and `fp16` passed with `issues: 0`, `nan=0`, `inf=0`, `subnormal=0`.
+- `pyrefly check --python-interpreter-path ".venv\Scripts\python.exe" --min-severity info` → **`INFO 0 errors`** (0 warnings).
+
+### Impact
+- `scripts/check_numerics.py` still runs real `bf16` tests on Linux and BF16-capable Windows CPUs while eliminating random `0xc000001d` crashes on older `windows-latest` runner SKUs.
+
+### Remaining Issues
+- Dependabot PRs `#1`, `#2`, `#3` can be rebased/re-tested after pushing this fix.
+
+---
+
 ## 2026-12-23 - Fix `ci.yml` Release-Helper Check for Auto-Bumped Versions
 
 ### Issues Identified
