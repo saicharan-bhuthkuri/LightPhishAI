@@ -2,6 +2,42 @@
 
 Chronological record of verified engineering changes made to LightPhishAI. No historical entries or test results are fabricated.
 
+## 2026-12-23 - Add `.gitattributes` for GitHub Linguist & Batch CRLF Preservation
+
+### Issues Identified
+- GitHub's repository Languages bar and API (`/repos/saicharan-bhuthkuri/LightPhishAI/languages`) were still serving stale counts from initial commit `d4be8ee`: `HTML: 733033` (95.8%) and `Python: 32308` (4.2%).
+- No `.gitattributes` file existed to exclude generated reports/artifacts from GitHub Linguist or guarantee CRLF preservation for `.bat` files.
+
+### Root Cause
+- GitHub caches Linguist language calculations server-side; `d4be8ee` contained `data/EDA_Report.html` (`733,033` bytes) and `~32 KB` of Python, and Linguist had not re-indexed after commits `6b8eeea` and `af31264`.
+
+### Solutions Implemented
+- Added `.gitattributes` marking `artifacts/**`, `paper/figures/**`, `paper/experiment_results.json`, and `*.html` as `linguist-generated=true`, and enforcing `*.bat text eol=crlf`.
+- Pushing `.gitattributes` both triggers GitHub Linguist re-evaluation and prevents future optional `--html` reports from distorting repository language stats.
+
+### Added
+- `.gitattributes`
+
+### Modified
+- `docs/log.md`
+
+### Removed
+- None.
+
+### Testing
+- Verified GitHub API before push returned `{ HTML: 733033, Python: 32308 }` (matching deleted `d4be8ee:data/EDA_Report.html`).
+- Verified `0` `.html` files exist in `HEAD`.
+- Checked `main` CI/Release status after `af31264`: green check and `LightPhishAI v0.3.0` release published automatically.
+
+### Impact
+- Prevents generated HTML/artifacts from skewing GitHub language statistics and guarantees `.bat` CRLF endings across platforms.
+
+### Remaining Issues
+- GitHub's server-side Linguist cache refreshes asynchronously after push.
+- 3 Dependabot branches exist on `origin` (`actions/checkout-7`, `actions/setup-python-7`, `actions/upload-artifact-7`) awaiting user review.
+
+---
+
 ## 2026-12-23 - Add GitHub Actions CI, Auto-Releases & Dependabot
 
 ### Issues Identified

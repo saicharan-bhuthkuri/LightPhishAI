@@ -1,0 +1,8 @@
+# Exclude generated reports, model artifacts, and figures from GitHub language stats
+artifacts/** linguist-generated=true
+paper/figures/** linguist-generated=true
+paper/experiment_results.json linguist-generated=true
+*.html linguist-generated=true
+
+# Preserve Windows CRLF line endings for batch scripts
+*.bat text eol=crlf
